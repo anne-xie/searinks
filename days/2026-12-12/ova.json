@@ -1,0 +1,67 @@
+{
+ "date": "2026-12-12",
+ "rink": "ova",
+ "generated_at": "2026-12-04T00:12:36.451135-08:00",
+ "events": [
+  {
+   "id": "8076993",
+   "title": "SJHA",
+   "rink": "ova",
+   "sheet": "Main Rink",
+   "start": "2026-12-12T07:00:00-08:00",
+   "end": "2026-12-12T14:45:00-08:00",
+   "event_type": null,
+   "open_slots": null,
+   "capacity": null,
+   "sport": null,
+   "drop_in": false,
+   "discipline": "hockey",
+   "booking_url": null
+  },
+  {
+   "id": "8813954",
+   "title": "SSC",
+   "rink": "ova",
+   "sheet": "Main Rink",
+   "start": "2026-12-12T15:00:00-08:00",
+   "end": "2026-12-12T20:00:00-08:00",
+   "event_type": null,
+   "open_slots": null,
+   "capacity": null,
+   "sport": null,
+   "drop_in": false,
+   "discipline": "figure",
+   "booking_url": null
+  },
+  {
+   "id": "9082174",
+   "title": "SJHA",
+   "rink": "ova",
+   "sheet": "Main Rink",
+   "start": "2026-12-12T20:15:00-08:00",
+   "end": "2026-12-12T21:30:00-08:00",
+   "event_type": null,
+   "open_slots": null,
+   "capacity": null,
+   "sport": null,
+   "drop_in": false,
+   "discipline": "hockey",
+   "booking_url": null
+  },
+  {
+   "id": "9202516",
+   "title": "ALPUCKAS",
+   "rink": "ova",
+   "sheet": "Main Rink",
+   "start": "2026-12-12T21:45:00-08:00",
+   "end": "2026-12-12T23:00:00-08:00",
+   "event_type": null,
+   "open_slots": null,
+   "capacity": null,
+   "sport": null,
+   "drop_in": false,
+   "discipline": "hockey",
+   "booking_url": null
+  }
+ ]
+}
