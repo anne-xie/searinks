@@ -14,6 +14,9 @@ import { type LoadedDay, useDays } from "@/useDays";
 import "@/views/ScheduleView.css";
 
 const DAYS = 7;
+// Opt in only for local development while the mobile layout switch is being built.
+const MOBILE_LAYOUT_TOGGLE_ENABLED =
+  import.meta.env.DEV && import.meta.env.VITE_ENABLE_MOBILE_LAYOUT_TOGGLE === "true";
 
 /**
  * Schedule tab, list layout: a week of sessions across the selected rinks.
@@ -31,6 +34,7 @@ export function ScheduleView({
   const [filters, setFilters] = useState<Preferences>(DEFAULT_PREFERENCES);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [selected, setSelected] = useState(dates[0]);
+  const [mobileLayout, setMobileLayout] = useState<"list" | "grid">("list");
   const now = useMemo(() => new Date(), []);
 
   const rinkKeys = filters.rinks.length ? rinks.filter((r) => filters.rinks.includes(r.key)).map((r) => r.key) : rinks.map((r) => r.key);
@@ -79,53 +83,82 @@ export function ScheduleView({
         <DateStrip dates={dates} selected={selected} onSelect={jumpTo} />
       </div>
 
-      <div class="filter-row">
-        <Button
-          class="filter-button"
-          aria-label={`Filters, ${chips.length} selected`}
-          onClick={() => setSheetOpen(true)}
-        >
-          <FilterIcon />
-          {chips.length > 0 && <span class="filter-badge">{chips.length}</span>}
-        </Button>
-        {chips.map((chip) => (
-          <Chip
-            key={chip.label}
-            label={chip.label}
-            discipline={chip.discipline}
-            onRemove={chip.remove}
-            removeLabel={`Remove ${chip.label} filter`}
-          />
-        ))}
+      <div class="schedule-toolbar">
+        <div class="filter-row">
+          <Button
+            class="filter-button"
+            aria-label={`Filters, ${chips.length} selected`}
+            onClick={() => setSheetOpen(true)}
+          >
+            <FilterIcon />
+            <span class="filter-button-label">Filters</span>
+            {chips.length > 0 && <span class="filter-badge">{chips.length}</span>}
+          </Button>
+          {chips.map((chip) => (
+            <Chip
+              key={chip.label}
+              label={chip.label}
+              discipline={chip.discipline}
+              onRemove={chip.remove}
+              removeLabel={`Remove ${chip.label} filter`}
+            />
+          ))}
+        </div>
+
+        <div class="showing">
+          <span class="showing-pin">
+            <PinIcon />
+          </span>
+          <span>
+            Showing <strong>{rinksLabel(rinks, filters.rinks)}</strong>
+          </span>
+          <Button variant="text" class="showing-change" onClick={() => setSheetOpen(true)}>
+            Change
+          </Button>
+        </div>
       </div>
 
-      <div class="showing">
-        <span class="showing-pin">
-          <PinIcon />
-        </span>
-        <span>
-          Showing <strong>{rinksLabel(rinks, filters.rinks)}</strong>
-        </span>
-        <Button variant="text" class="showing-change" onClick={() => setSheetOpen(true)}>
-          Change
-        </Button>
-      </div>
+      {MOBILE_LAYOUT_TOGGLE_ENABLED && (
+        <div class="mobile-layout-toggle" role="group" aria-label="Schedule layout">
+          <Button
+            class="layout-option"
+            aria-pressed={mobileLayout === "list"}
+            onClick={() => setMobileLayout("list")}
+          >
+            List
+          </Button>
+          <Button
+            class="layout-option"
+            aria-pressed={mobileLayout === "grid"}
+            onClick={() => setMobileLayout("grid")}
+          >
+            Grid
+          </Button>
+        </div>
+      )}
 
       {error ? (
         <p class="notice">Couldn't load the schedule. Try again in a bit.</p>
       ) : !days ? (
         <p class="notice">Loading…</p>
       ) : (
-        days.map((day) => (
-          <DaySection
-            key={day.date}
-            day={day}
-            filters={filters}
-            now={now}
-            byKey={byKey}
-            headingRef={(el) => (el ? headings.current.set(day.date, el) : headings.current.delete(day.date))}
-          />
-        ))
+        <div class="schedule-days" data-mobile-layout={mobileLayout}>
+          <div class="schedule-day-list">
+            {days.map((day) => (
+              <DaySection
+                key={day.date}
+                day={day}
+                filters={filters}
+                now={now}
+                byKey={byKey}
+                headingRef={(el) => (el ? headings.current.set(day.date, el) : headings.current.delete(day.date))}
+              />
+            ))}
+          </div>
+          {MOBILE_LAYOUT_TOGGLE_ENABLED && (
+            <p class="notice layout-coming-soon">Grid view is being developed separately.</p>
+          )}
+        </div>
       )}
 
       <FilterSheet

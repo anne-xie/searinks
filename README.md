@@ -50,4 +50,12 @@ uv run searinks-export --days 2
 cd web && npm install && npm run dev
 ```
 
+To preview the mobile List/Grid control while it is under development, create `web/.env.local` with:
+
+```env
+VITE_ENABLE_MOBILE_LAYOUT_TOGGLE=true
+```
+
+The control is only enabled by the Vite development server; production builds keep it hidden.
+
 Tests: `uv run pytest` and `cd web && npm test`
