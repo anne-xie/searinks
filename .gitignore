@@ -13,3 +13,5 @@ site/data/
 # Web frontend
 web/node_modules/
 web/dist/
+web/.env.local
+web/.env.*.local

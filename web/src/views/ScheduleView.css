@@ -1,11 +1,12 @@
-/* Schedule list (#12). One centered column on wide screens until the grid (#13) sits beside it. */
+/* Schedule list (#12), with a compact mobile layout and a wider desktop surface. */
 .schedule { max-width: 640px; margin: 0 auto; padding-bottom: 24px; }
 .schedule-sticky { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 6px 12px 0; }
 
+.schedule-toolbar { display: block; }
 .filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 20px 0; }
 .filter-button {
   position: relative;
-  width: 32px;
+  min-width: 32px;
   height: 32px;
   border-radius: 16px;
   background: var(--chip);
@@ -14,6 +15,7 @@
   align-items: center;
   justify-content: center;
 }
+.filter-button-label { display: none; }
 .filter-badge {
   position: absolute;
   top: -3px;
@@ -37,8 +39,49 @@
   padding: 0 4px;
   font-size: var(--text-sm);
 }
+.mobile-layout-toggle {
+  display: flex;
+  width: max-content;
+  gap: 2px;
+  margin: 8px 20px 0 auto;
+  padding: 2px;
+  border-radius: 12px;
+  background: var(--chip);
+}
+.layout-option {
+  min-width: 52px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.layout-option[aria-pressed="true"] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px rgba(18, 40, 74, 0.12); }
+.layout-coming-soon { display: none; text-align: center; }
 
 .day-heading { margin: 0; padding: 16px 20px 8px; font-family: var(--font-display); font-weight: 700; font-size: 19px; }
 .day-empty { margin: 0; padding: 0 20px; color: var(--muted); font-size: var(--text-md); }
 
 .cards { display: flex; flex-direction: column; gap: 8px; padding: 0 16px; }
+
+@media (max-width: 1023px) {
+  .schedule-days[data-mobile-layout="grid"] .schedule-day-list { display: none; }
+  .schedule-days[data-mobile-layout="grid"] .layout-coming-soon { display: block; }
+}
+
+/* Desktop gets a wider, denser schedule surface and one horizontal filter toolbar. */
+@media (min-width: 1024px) {
+  .schedule { max-width: 1440px; padding: 0 32px 40px; }
+  .schedule-sticky { padding: 8px 0 0; }
+  .strip { max-width: 720px; margin: 0 auto; }
+  .schedule-toolbar { display: flex; align-items: center; gap: 24px; padding-top: 12px; }
+  .filter-row { flex: 1; padding: 0; gap: 8px; }
+  .filter-button { height: 34px; padding: 0 12px; gap: 6px; border-radius: 17px; font-size: var(--text-md); }
+  .filter-button-label { display: inline; }
+  .filter-badge { position: static; min-width: 18px; height: 18px; border-radius: 9px; font-size: var(--text-xs); }
+  .showing { flex-shrink: 0; padding: 0; font-size: var(--text-md); }
+  .mobile-layout-toggle { display: none; }
+  .day-heading { padding: 24px 0 12px; border-bottom: 1px solid var(--divider); margin-bottom: 12px; font-size: 24px; }
+  .day-empty { padding: 0; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; padding: 0; }
+}
