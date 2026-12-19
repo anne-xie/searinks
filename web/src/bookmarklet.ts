@@ -2,7 +2,8 @@
 // as a userscript. searinks can't touch the visitor's DaySmart cart itself (Safari and Firefox don't
 // send their DaySmart login on requests from another site), so checkout on searinks opens this page
 // with the sessions in the URL (`searinks_add=team-event,...`, see cart.ts). The helper adds those
-// that aren't in the cart yet, assigns every unassigned drop-in to a saved default participant,
+// that aren't in the cart yet, assigns every unassigned drop-in to someone picked from the account's
+// family (remembered if the visitor asks),
 // applies a prepaid pass to each item that has one, and reloads checkout so it shows the result.
 //
 // `runHelper` becomes the bookmark's and userscript's source text, so it must not use anything
@@ -17,9 +18,13 @@
 export async function runHelper(auto = false): Promise<void> {
   const base = "/dash/index.php?Action=";
   const company = "kraken";
-  const key = "searinks-default-participant";
+  const chosenKey = "searinks-participant";
+  // Where the first version kept a bare customer ID.
+  const oldKey = "searinks-default-participant";
   const pendingKey = "searinks-pending";
   const param = "searinks_add";
+  // Asks who's going even if someone is remembered (see CHOOSE_URL).
+  const askParam = "searinks_ask";
   const xhr = { "X-Requested-With": "XMLHttpRequest" };
   const checkout = `/dash/x/${company}/checkout`;
   if (location.hostname !== "apps.daysmartrecreation.com") {
@@ -30,16 +35,18 @@ export async function runHelper(auto = false): Promise<void> {
   // Keep sessions handed over from searinks for this tab, so they survive logging in first.
   const url = new URL(location.href);
   const handed = url.searchParams.get(param);
-  if (handed !== null) {
-    sessionStorage.setItem(pendingKey, handed);
+  const ask = url.searchParams.has(askParam);
+  if (handed !== null) sessionStorage.setItem(pendingKey, handed);
+  if (handed !== null || ask) {
     url.searchParams.delete(param);
+    url.searchParams.delete(askParam);
     history.replaceState(history.state, "", url.toString());
   }
   const pending = (sessionStorage.getItem(pendingKey) ?? "")
     .split(",")
     .map((pair) => pair.split("-"))
     .filter((pair) => pair.length === 2 && pair.every((id) => /^\d+$/.test(id)));
-  if (auto && !pending.length) return;
+  if (auto && !pending.length && !ask) return;
 
   // A banner, so the page isn't silently blank while the helper works.
   const banner = document.createElement("div");
@@ -87,14 +94,124 @@ export async function runHelper(auto = false): Promise<void> {
     if (!auto) alert("Log in to DaySmart first, then tap this bookmark again.");
     return;
   }
-  let who = localStorage.getItem(key);
+  // Who's going. A remembered choice is used without asking, except when the bookmark is tapped with
+  // nothing handed over, or the page was opened from CHOOSE_URL: those are how to choose someone else.
+  type Person = { id: string; name: string };
+  type Choice = Person & { remember: boolean };
+  const saved = ((): Choice | null => {
+    try {
+      const choice = JSON.parse(localStorage.getItem(chosenKey) ?? "null") as Choice | null;
+      if (choice?.id) return choice;
+    } catch {
+      // Unreadable: ask again.
+    }
+    const old = localStorage.getItem(oldKey);
+    return old ? { id: old, name: `customer ${old}`, remember: true } : null;
+  })();
+
+  // The account holder and their spouses, children and parents, as DaySmart's own app loads them: from
+  // its API, with the login token it keeps in the dashx_user cookie. Empty if that doesn't work.
+  const loadFamily = async (account: string): Promise<Person[]> => {
+    try {
+      const cookie = document.cookie.split("; ").find((c) => c.startsWith("dashx_user="));
+      if (!cookie) return [];
+      const r = await fetch(
+        `https://api.daysmartrecreation.com/v1/customers/${account}?include=spouses,children,parents&company=${company}`,
+        {
+          cache: "no-store",
+          headers: {
+            Accept: "application/vnd.api+json",
+            Authorization: `Bearer ${decodeURIComponent(cookie.slice("dashx_user=".length))}`,
+          },
+        },
+      );
+      if (!r.ok) return [];
+      const body = (await r.json()) as { data?: Resource; included?: Resource[] };
+      const people = new Map<string, Person>();
+      for (const p of [body.data, ...(body.included ?? [])]) {
+        if (!p || !String(p.type).startsWith("customer") || people.has(String(p.id))) continue;
+        const a = p.attributes ?? {};
+        const name = [a.first_name, a.last_name].filter(Boolean).join(" ") || a.full_name || a.name;
+        people.set(String(p.id), { id: String(p.id), name: name || `customer ${p.id}` });
+      }
+      return [...people.values()];
+    } catch {
+      return [];
+    }
+  };
+
+  // A dialog listing the family; resolves with the person tapped, or null if cancelled.
+  const pick = (people: Person[], current: string | undefined): Promise<Choice | null> =>
+    new Promise((done) => {
+      const el = (tag: string, css: string, text = ""): HTMLElement => {
+        const e = document.createElement(tag);
+        e.style.cssText = css;
+        e.textContent = text;
+        return e;
+      };
+      const overlay = el(
+        "div",
+        "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;" +
+          "padding:16px;background:rgba(11,25,40,.55);font:15px/1.4 system-ui,sans-serif",
+      );
+      const box = el(
+        "div",
+        "width:100%;max-width:360px;max-height:90vh;overflow:auto;padding:20px;border-radius:16px;background:#fff;" +
+          "color:#12284a;box-shadow:0 8px 32px rgba(0,0,0,.3)",
+      );
+      box.append(el("div", "font-weight:700;font-size:18px;margin-bottom:12px", "searinks: who's going?"));
+      const remember = document.createElement("input");
+      remember.type = "checkbox";
+      remember.checked = true;
+      const finish = (choice: Choice | null): void => {
+        overlay.remove();
+        done(choice);
+      };
+      for (const person of people) {
+        const mine = person.id === current;
+        const b = el(
+          "button",
+          "display:block;width:100%;margin:0 0 8px;padding:12px 14px;border-radius:12px;text-align:left;" +
+            "font:600 16px system-ui,sans-serif;cursor:pointer;" +
+            (mine ? "background:#1f4fcc;color:#fff;border:0" : "background:#fff;color:#1f4fcc;border:1.5px solid #1f4fcc"),
+          person.name,
+        );
+        b.onclick = () => finish({ ...person, remember: remember.checked });
+        box.append(b);
+      }
+      const label = el("label", "display:flex;align-items:center;gap:8px;margin:8px 0 4px;cursor:pointer");
+      label.append(remember, document.createTextNode("Always book for this person"));
+      const cancel = el(
+        "button",
+        "margin-top:8px;padding:6px 0;border:0;background:none;color:#56677d;font:600 14px system-ui,sans-serif",
+        "Cancel",
+      );
+      cancel.onclick = () => finish(null);
+      box.append(label, cancel);
+      overlay.append(box);
+      (document.body ?? document.documentElement).append(overlay);
+    });
+
+  let who: Choice | null = saved?.remember && !ask && (auto || pending.length) ? saved : null;
   if (!who) {
-    who = prompt("searinks: who should these sessions be for? Their DaySmart customer ID:", accountId);
+    say("loading your family…");
+    const family = await loadFamily(accountId);
+    if (family.length === 1) {
+      who = { ...family[0], remember: true };
+    } else if (family.length) {
+      say("choose who's going.");
+      who = await pick(family, saved?.id ?? accountId);
+    } else {
+      // The family didn't load: fall back to asking for an ID.
+      const id = prompt("searinks: who should these sessions be for? Their DaySmart customer ID:", saved?.id ?? accountId);
+      who = id ? { id, name: `customer ${id}`, remember: true } : null;
+    }
     if (!who) {
       banner.remove();
       return;
     }
-    localStorage.setItem(key, who);
+    localStorage.setItem(chosenKey, JSON.stringify(who));
+    localStorage.removeItem(oldKey);
   }
 
   const report: string[] = [];
@@ -119,13 +236,13 @@ export async function runHelper(auto = false): Promise<void> {
   say("choosing who's going and applying passes…");
   for (const item of unassigned) {
     const r = await post(`Cart/updateDropInItem/${item.id}&company=${company}`, {
-      customer_id: who,
+      customer_id: who.id,
       add_ons: [],
       custom_form_responses: {},
     });
     if (!r.ok) failures.push(`assign ${item.attributes.name} (${r.status})`);
   }
-  if (unassigned.length) report.push(`Assigned ${unassigned.length} session(s) to customer ${who}.`);
+  if (unassigned.length) report.push(`Assigned ${unassigned.length} session(s) to ${who.name}.`);
 
   // Which passes apply can depend on who's going, so read the cart again.
   cart = await getCart();
@@ -169,6 +286,9 @@ export async function runHelper(auto = false): Promise<void> {
 
 /** The helper as a `javascript:` link to drag to the bookmarks bar or paste into a bookmark. */
 export const HELPER_HREF = `javascript:${encodeURIComponent(`(${runHelper.toString()})()`)}`;
+
+/** Opens Kraken's checkout and has the helper ask who's going, to change a remembered choice. */
+export const CHOOSE_URL = "https://apps.daysmartrecreation.com/dash/x/kraken/checkout?searinks_ask=1";
 
 /** Where the userscript is served, relative to the site root (see vite.config.ts). */
 export const USERSCRIPT_FILE = "kraken-helper.user.js";

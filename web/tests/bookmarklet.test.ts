@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { HELPER_HREF, userscript } from "@/bookmarklet";
+import { CHOOSE_URL, HELPER_HREF, runHelper, userscript } from "@/bookmarklet";
 
 describe("HELPER_HREF", () => {
   it("is a javascript: link whose code parses on its own", () => {
@@ -27,5 +27,15 @@ describe("userscript", () => {
     const code = script.split("// ==/UserScript==")[1];
     expect(() => new Function(code)).not.toThrow();
     expect(code.trim().endsWith(")(true);")).toBe(true);
+  });
+});
+
+describe("CHOOSE_URL", () => {
+  it("opens Kraken's checkout asking the helper to choose who's going", () => {
+    // THEN: it targets Kraken's checkout with the ask flag the helper reads
+    const url = new URL(CHOOSE_URL);
+    expect(url.origin + url.pathname).toBe("https://apps.daysmartrecreation.com/dash/x/kraken/checkout");
+    expect(url.searchParams.has("searinks_ask")).toBe(true);
+    expect(runHelper.toString()).toContain('"searinks_ask"');
   });
 });
