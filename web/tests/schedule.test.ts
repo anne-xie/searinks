@@ -4,6 +4,7 @@ import type { Event, Rink } from "@/data";
 import {
   bookingUrl,
   capacity,
+  cartBooking,
   dayHeading,
   dayMessage,
   filterEvents,
@@ -200,5 +201,23 @@ describe("bookingUrl", () => {
   ])("%s", (_name, overrides, expected) => {
     // WHEN/THEN: any session with a link can be booked, full or not, since the count may be stale
     expect(bookingUrl(event(overrides))).toBe(expected);
+  });
+});
+
+describe("cartBooking", () => {
+  const add = "https://shop.test/add?event_id=1";
+  const checkout = "https://shop.test/checkout";
+  const cartRink = { key: "kraken", checkout_url: checkout } as Rink;
+  const plainRink = { key: "kraken" } as Rink;
+
+  it.each<[string, Partial<Event>, Rink, { add: string; checkout: string } | null]>([
+    ["open at a cart rink", { cart_url: add }, cartRink, { add, checkout }],
+    ["unknown capacity at a cart rink", { cart_url: add, capacity: null }, cartRink, { add, checkout }],
+    ["full at a cart rink", { cart_url: add, open_slots: 0 }, cartRink, null],
+    ["no cart link", {}, cartRink, null],
+    ["rink without a checkout page", { cart_url: add }, plainRink, null],
+  ])("%s", (_name, overrides, rink, expected) => {
+    // WHEN/THEN: only open sessions at rinks with a checkout page go straight to the cart
+    expect(cartBooking(event(overrides), rink)).toEqual(expected);
   });
 });

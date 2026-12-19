@@ -44,7 +44,7 @@ describe("SessionCard", () => {
 
     // THEN: it's marked full but can still be booked, since the count may be stale
     expect(card.props.class).toBe("card card-full");
-    expect(childClasses(card)).toEqual(["card-times", "card-body", "card-book"]);
+    expect(childClasses(card)).toEqual(["card-times", "card-body", "card-book card-link"]);
   });
 
   it("shows Full in place of Book when a full session has no link", () => {

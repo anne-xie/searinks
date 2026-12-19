@@ -1,6 +1,7 @@
 import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
+import { CartBar } from "@/components/CartBar";
 import { Header } from "@/components/Header";
 import { lastUpdated, loadRinks, type RinksFile } from "@/data";
 import { useRoute } from "@/routes";
@@ -45,6 +46,7 @@ export function App(): JSX.Element {
         )}
       </main>
       {updated && <footer class="updated">Updated {UPDATED_FORMAT.format(new Date(updated))}</footer>}
+      <CartBar />
     </div>
   );
 }

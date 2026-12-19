@@ -130,6 +130,7 @@ def test_rinks_payload_serializes_display_metadata() -> None:
                 "lat": 47.7063,
                 "lng": -122.3252,
                 "sheets": ["Starbucks Rink 1", "Smartsheet Rink 2", "VMFH Rink 3"],
+                "checkout_url": "https://apps.daysmartrecreation.com/dash/x/kraken/checkout",
             }
         ],
     }
@@ -160,6 +161,7 @@ def test_day_payloads_serializes_every_event_field() -> None:
                     "drop_in": True,
                     "discipline": "hockey",
                     "booking_url": None,
+                    "cart_url": None,
                 }
             ],
         }

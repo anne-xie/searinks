@@ -22,6 +22,8 @@ class Event:
             parser; see `discipline_for`.
         booking_url: Page where the event can be booked online, if the source
             sells it there.
+        cart_url: Link that puts this event in the visitor's cart on the
+            source's booking site, if the source supports that.
     """
 
     id: str
@@ -37,3 +39,4 @@ class Event:
     drop_in: bool = False
     discipline: str | None = None
     booking_url: str | None = None
+    cart_url: str | None = None

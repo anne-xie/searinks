@@ -4,6 +4,7 @@ from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
+from searinks.daysmart.source import ONLINE_URL
 from searinks.disciplines import discipline_for
 from searinks.models.event import Event
 from searinks.models.rink import Rink
@@ -11,8 +12,8 @@ from searinks.models.rink import Rink
 logger = logging.getLogger(__name__)
 
 NOT_DROP_IN_SPORTS = {"Private Lessons"}
-# DaySmart's member site; it lists a company's drop-in events by day.
-ONLINE_URL = "https://apps.daysmartrecreation.com/dash/x/#/online"
+# DaySmart's older cart endpoints; they act on the visitor's logged-in session.
+CART_URL = "https://apps.daysmartrecreation.com/dash/index.php"
 
 Included = dict[tuple[str, str], dict[str, Any]]
 
@@ -83,7 +84,21 @@ def _parse_event(raw: dict[str, Any], included: Included, rink: Rink, tz: ZoneIn
         booking_url=_booking_url(source.company, start.date(), included[("teams", str(attrs["hteam_id"]))])
         if drop_in
         else None,
+        cart_url=_cart_url(raw["id"], attrs["hteam_id"]) if drop_in and source.cart_drop_ins else None,
     )
+
+
+def _cart_url(event_id: str, team_id: int) -> str:
+    """Link that adds one place at a drop-in to the visitor's DaySmart cart.
+
+    DaySmart ignores a participant passed here; it asks who's going at checkout.
+
+    Args:
+        event_id: DaySmart event id.
+        team_id: The event's program ("team") id.
+    """
+    params = {"team_id": team_id, "event_id": event_id, "quantity": 1}
+    return f"{CART_URL}?Action=Cart/addDropIn/&{urlencode(params)}"
 
 
 def _booking_url(company: str, day: date, team: dict[str, Any]) -> str:

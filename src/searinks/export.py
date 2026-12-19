@@ -56,6 +56,7 @@ def _rink_dict(rink: Rink) -> dict:
         "lat": rink.lat,
         "lng": rink.lng,
         "sheets": rink.sheets,
+        "checkout_url": rink.checkout_url,
     }
 
 

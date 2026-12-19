@@ -46,3 +46,11 @@ def test_registry_rectimes_rinks_link_to_their_own_sites() -> None:
         "ova": "https://www.olympicviewarena.com/",
         "lynnwood": "https://www.lynnwoodicecenter.com/",
     }
+
+
+def test_registry_only_kraken_adds_drop_ins_to_the_cart() -> None:
+    # WHEN: collecting the rinks whose Book button fills the DaySmart cart
+    cart_rinks = {key for key, rink in RINKS.items() if rink.checkout_url}
+
+    # THEN: only Kraken, the one rink it has been tried on
+    assert cart_rinks == {"kraken"}

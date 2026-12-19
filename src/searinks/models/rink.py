@@ -38,3 +38,12 @@ class Rink:
                 return list(self.source.sheets.values())
             case RecTimesSource():
                 return list(self.source.venues.values())
+
+    @property
+    def checkout_url(self) -> str | None:
+        """Checkout page searinks hands carted drop-ins to, if the rink has smart booking."""
+        match self.source:
+            case DaySmartSource():
+                return self.source.checkout_url
+            case RecTimesSource():
+                return None

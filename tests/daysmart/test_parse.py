@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -215,6 +216,32 @@ def test_parse_events_links_drop_ins_to_their_booking_page(
 
     # THEN: only the drop-in links to that day's booking page, narrowed to its building and sport
     assert parsed.booking_url == booking_url
+
+
+@pytest.mark.parametrize(
+    ("cart_drop_ins", "program", "cart_url"),
+    [
+        (
+            True,
+            _team(7, sport_id="20", program_type_id="1"),
+            "https://apps.daysmartrecreation.com/dash/index.php?Action=Cart/addDropIn/&team_id=7&event_id=1&quantity=1",
+        ),
+        (True, _team(7, sport_id="31", program_type_id="2"), None),
+        (False, _team(7, sport_id="20", program_type_id="1"), None),
+    ],
+)
+def test_parse_events_links_drop_ins_to_the_cart_only_where_enabled(
+    cart_drop_ins: bool, program: dict[str, Any], cart_url: str | None
+) -> None:
+    # GIVEN: a rink that does or doesn't add to the cart, and a drop-in or series event
+    rink = replace(RINK, source=replace(RINK.source, cart_drop_ins=cart_drop_ins))
+    body = _page([_event("1", hteam_id=7)], [_summary("1", "Thing"), *EVENT_TYPES, *PROGRAMS, program])
+
+    # WHEN: parsing the page
+    (parsed,) = parse_events(body, rink)
+
+    # THEN: only drop-ins at enabled rinks get a link that adds them to the cart
+    assert parsed.cart_url == cart_url
 
 
 @pytest.mark.parametrize(
