@@ -113,6 +113,17 @@ export function bookingUrl(event: Event): string | null {
 }
 
 /**
+ * How Book can add an event straight to the visitor's cart, or null when it should just link out.
+ * Full events link out, since the rink's own list shows whether a place has opened up.
+ * @param event Event to book.
+ * @param rink The event's rink.
+ */
+export function cartBooking(event: Event, rink: Rink): { add: string; checkout: string } | null {
+  if (!event.cart_url || !rink.checkout_url || capacity(event)?.state === "full") return null;
+  return { add: event.cart_url, checkout: rink.checkout_url };
+}
+
+/**
  * "Rink · Sheet", or just the rink when it has one sheet.
  * @param event Event to describe.
  * @param rink The event's rink.

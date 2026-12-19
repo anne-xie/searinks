@@ -14,5 +14,6 @@ KRAKEN = Rink(
         company="kraken",
         sheets={1: "Starbucks Rink 1", 2: "Smartsheet Rink 2", 3: "VMFH Rink 3"},
         drop_in_program_types=frozenset({"Camp"}),
+        cart_drop_ins=True,
     ),
 )

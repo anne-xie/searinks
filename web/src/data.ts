@@ -9,6 +9,8 @@ export type Rink = {
   lat: number;
   lng: number;
   sheets: string[];
+  /** Checkout page searinks hands carted drop-ins to; null where there's no smart booking. Missing from older exports. */
+  checkout_url?: string | null;
 };
 
 export type RinksFile = {
@@ -31,6 +33,8 @@ export type Event = {
   discipline: "hockey" | "figure" | "public" | null;
   /** Missing from days exported before booking links existed. */
   booking_url?: string | null;
+  /** Link that adds the session to the visitor's cart on the rink's booking site. Missing from older exports. */
+  cart_url?: string | null;
 };
 
 export type Day = {
