@@ -9,6 +9,10 @@
 // `runHelper` becomes the bookmark's and userscript's source text, so it must not use anything
 // outside itself.
 
+// Provided by userscript managers, when granted; undefined in the bookmarklet.
+declare const GM_xmlhttpRequest: unknown;
+declare const unsafeWindow: unknown;
+
 /**
  * Runs on apps.daysmartrecreation.com; self-contained so it survives being stringified.
  *
@@ -18,34 +22,83 @@
 export async function runHelper(auto = false): Promise<void> {
   const base = `${location.origin}/dash/index.php?Action=`;
   // The userscript runs in the extension's sandbox, because DaySmart's Content-Security-Policy blocks
-  // scripts injected into the page. In Firefox, the sandbox's own requests don't count as the page's, and
-  // DaySmart reads them as logged out, so prefer making them as the page: with the page's XMLHttpRequest
-  // (from unsafeWindow, passing only strings so nothing needs cloning across), or content.fetch. getCart
-  // tries each and keeps the first that DaySmart answers as logged in. The bookmarklet has only fetch.
+  // scripts injected into the page. In Firefox, the sandbox's own fetch reads as logged out to DaySmart,
+  // so try, in order: the extension's GM_xmlhttpRequest, which sends the browser's DaySmart cookies; the
+  // page's own XMLHttpRequest via unsafeWindow, polled rather than given callbacks, since the page may not
+  // call into the sandbox; content.fetch; and plain fetch. getCart keeps the first that DaySmart answers
+  // as logged in. The bookmarklet runs in the page and has only fetch. GM_xmlhttpRequest and unsafeWindow
+  // are variables the userscript manager provides, hence the typeof checks.
   type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+  type GmRequest = (details: {
+    method: string;
+    url: string;
+    headers: Record<string, string>;
+    data?: string;
+    anonymous?: boolean;
+    onload: (r: { status: number; responseText: string }) => void;
+    onerror: (e: unknown) => void;
+  }) => void;
   const fetchers: [string, Fetch][] = [];
-  const pageWindow = (globalThis as { unsafeWindow?: { XMLHttpRequest: typeof XMLHttpRequest } }).unsafeWindow;
-  if (pageWindow?.XMLHttpRequest && (pageWindow as unknown) !== globalThis) {
+  const absolute = (input: string): string =>
+    new URL(input, location.href).toString();
+  const gm: GmRequest | undefined =
+    typeof GM_xmlhttpRequest === "function"
+      ? (GM_xmlhttpRequest as GmRequest)
+      : undefined;
+  if (gm) {
+    fetchers.push([
+      "GM_xmlhttpRequest",
+      (input, init = {}) =>
+        new Promise((done, fail) =>
+          gm({
+            method: String(init.method ?? "GET"),
+            url: absolute(input),
+            headers: (init.headers ?? {}) as Record<string, string>,
+            data: typeof init.body === "string" ? init.body : undefined,
+            anonymous: false,
+            onload: (r) =>
+              done(new Response(r.responseText, { status: r.status || 200 })),
+            onerror: () => fail(new Error("GM_xmlhttpRequest failed")),
+          }),
+        ),
+    ]);
+  }
+  const pageWindow: { XMLHttpRequest?: typeof XMLHttpRequest } | undefined =
+    typeof unsafeWindow === "object" &&
+    unsafeWindow &&
+    unsafeWindow !== (globalThis as unknown)
+      ? (unsafeWindow as { XMLHttpRequest?: typeof XMLHttpRequest })
+      : undefined;
+  if (pageWindow?.XMLHttpRequest) {
     const PageXHR = pageWindow.XMLHttpRequest;
     fetchers.push([
       "page XHR",
-      (input, init = {}) =>
-        new Promise((done, fail) => {
-          const x = new PageXHR();
-          x.open(String(init.method ?? "GET"), input);
-          x.withCredentials = true;
-          for (const [k, v] of Object.entries((init.headers ?? {}) as Record<string, string>)) x.setRequestHeader(k, v);
-          x.onload = () => done(new Response(String(x.responseText), { status: x.status || 200 }));
-          x.onerror = () => fail(new Error("page XHR failed"));
-          x.send(typeof init.body === "string" ? init.body : null);
-        }),
+      async (input, init = {}) => {
+        const x = new PageXHR();
+        x.open(String(init.method ?? "GET"), absolute(input));
+        for (const [k, v] of Object.entries(
+          (init.headers ?? {}) as Record<string, string>,
+        ))
+          x.setRequestHeader(k, v);
+        x.send(typeof init.body === "string" ? init.body : null);
+        for (let waited = 0; x.readyState !== 4; waited += 50) {
+          if (waited > 30000) throw new Error("page XHR timed out");
+          await new Promise((tick) => setTimeout(tick, 50));
+        }
+        if (!x.status) throw new Error("page XHR failed");
+        return new Response(String(x.responseText), { status: x.status });
+      },
     ]);
   }
   const page = (globalThis as { content?: { fetch?: typeof fetch } }).content;
-  const clone = (globalThis as { cloneInto?: <T>(o: T, scope: object) => T }).cloneInto;
+  const clone = (globalThis as { cloneInto?: <T>(o: T, scope: object) => T })
+    .cloneInto;
   if (page?.fetch) {
     const viaPage = page.fetch;
-    fetchers.push(["page", (input, init) => viaPage(input, init && clone ? clone(init, page) : init)]);
+    fetchers.push([
+      "page",
+      (input, init) => viaPage(input, init && clone ? clone(init, page) : init),
+    ]);
   }
   fetchers.push(["fetch", (input, init) => fetch(input, init)]);
   let pageFetch: Fetch = fetchers[0][1];
@@ -61,12 +114,22 @@ export async function runHelper(auto = false): Promise<void> {
   // included; early in a page load the session cookie alone still reads as logged out. Read it each time,
   // since logging in sets it.
   const token = (): string | null => {
-    const cookie = document.cookie.split("; ").find((c) => c.startsWith("dashx_user="));
-    return cookie ? decodeURIComponent(cookie.slice("dashx_user=".length)) : null;
+    const cookie = document.cookie
+      .split("; ")
+      .find((c) => c.startsWith("dashx_user="));
+    return cookie
+      ? decodeURIComponent(cookie.slice("dashx_user=".length))
+      : null;
   };
-  const headers = (extra: Record<string, string> = {}): Record<string, string> => {
+  const headers = (
+    extra: Record<string, string> = {},
+  ): Record<string, string> => {
     const t = token();
-    return { "X-Requested-With": "XMLHttpRequest", ...(t ? { Authorization: `Bearer ${t}` } : {}), ...extra };
+    return {
+      "X-Requested-With": "XMLHttpRequest",
+      ...(t ? { Authorization: `Bearer ${t}` } : {}),
+      ...extra,
+    };
   };
   const checkout = `/dash/x/${company}/checkout`;
   if (location.hostname !== "apps.daysmartrecreation.com") {
@@ -87,7 +150,9 @@ export async function runHelper(auto = false): Promise<void> {
   const pending = (sessionStorage.getItem(pendingKey) ?? "")
     .split(",")
     .map((pair) => pair.split("-"))
-    .filter((pair) => pair.length === 2 && pair.every((id) => /^\d+$/.test(id)));
+    .filter(
+      (pair) => pair.length === 2 && pair.every((id) => /^\d+$/.test(id)),
+    );
   if (auto && !pending.length && !ask) return;
 
   // A banner, so the page isn't silently blank while the helper works.
@@ -97,12 +162,21 @@ export async function runHelper(auto = false): Promise<void> {
     "background:#0b3954;color:#fff;font:600 15px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.3)";
   const say = (text: string): void => {
     banner.textContent = `searinks: ${text}`;
-    if (!banner.isConnected) (document.body ?? document.documentElement).append(banner);
+    if (!banner.isConnected)
+      (document.body ?? document.documentElement).append(banner);
   };
   say("checking your DaySmart cart…");
 
-  type Resource = { id: string; type: string; attributes: Record<string, any>; relationships?: Record<string, any> };
-  type Cart = { data?: { relationships?: { customer?: { data?: { id: string } } } }; included?: Resource[] };
+  type Resource = {
+    id: string;
+    type: string;
+    attributes: Record<string, any>;
+    relationships?: Record<string, any>;
+  };
+  type Cart = {
+    data?: { relationships?: { customer?: { data?: { id: string } } } };
+    included?: Resource[];
+  };
   let logged = false;
   const getCart = async (): Promise<Cart> => {
     let last: Cart = {};
@@ -116,7 +190,9 @@ export async function runHelper(auto = false): Promise<void> {
         });
         const c = (await r.json()) as Cart;
         last = c;
-        seen.push(`${name}: ${r.status} customer ${c.data?.relationships?.customer?.data?.id}`);
+        seen.push(
+          `${name}: ${r.status} customer ${c.data?.relationships?.customer?.data?.id}`,
+        );
         if (account(c)) {
           pageFetch = f;
           return c;
@@ -128,7 +204,9 @@ export async function runHelper(auto = false): Promise<void> {
     if (!logged) {
       // Once per page, so a stuck login can be diagnosed from the console.
       logged = true;
-      console.info(`searinks: DaySmart reads as logged out. token: ${Boolean(token())}; tried: ${seen.join("; ")}`);
+      console.info(
+        `searinks: DaySmart reads as logged out. token: ${Boolean(token())}; tried: ${seen.join("; ")}`,
+      );
     }
     return last;
   };
@@ -140,7 +218,9 @@ export async function runHelper(auto = false): Promise<void> {
       body: JSON.stringify(body),
     });
   const dropIns = (cart: Cart): Resource[] =>
-    (cart.included ?? []).filter((i) => i.type === "cart-item" && i.attributes.event_id);
+    (cart.included ?? []).filter(
+      (i) => i.type === "cart-item" && i.attributes.event_id,
+    );
 
   // Customer "1" is DaySmart's Generic Customer: nobody is logged in.
   const account = (c: Cart): string | undefined => {
@@ -169,7 +249,9 @@ export async function runHelper(auto = false): Promise<void> {
   type Choice = Person & { remember: boolean };
   const saved = ((): Choice | null => {
     try {
-      const choice = JSON.parse(localStorage.getItem(chosenKey) ?? "null") as Choice | null;
+      const choice = JSON.parse(
+        localStorage.getItem(chosenKey) ?? "null",
+      ) as Choice | null;
       if (choice?.id) return choice;
     } catch {
       // Unreadable: ask again.
@@ -195,13 +277,27 @@ export async function runHelper(auto = false): Promise<void> {
         },
       );
       if (!r.ok) return [];
-      const body = (await r.json()) as { data?: Resource; included?: Resource[] };
+      const body = (await r.json()) as {
+        data?: Resource;
+        included?: Resource[];
+      };
       const people = new Map<string, Person>();
       for (const p of [body.data, ...(body.included ?? [])]) {
-        if (!p || !String(p.type).startsWith("customer") || people.has(String(p.id))) continue;
+        if (
+          !p ||
+          !String(p.type).startsWith("customer") ||
+          people.has(String(p.id))
+        )
+          continue;
         const a = p.attributes ?? {};
-        const name = [a.first_name, a.last_name].filter(Boolean).join(" ") || a.full_name || a.name;
-        people.set(String(p.id), { id: String(p.id), name: name || `customer ${p.id}` });
+        const name =
+          [a.first_name, a.last_name].filter(Boolean).join(" ") ||
+          a.full_name ||
+          a.name;
+        people.set(String(p.id), {
+          id: String(p.id),
+          name: name || `customer ${p.id}`,
+        });
       }
       return [...people.values()];
     } catch {
@@ -210,7 +306,10 @@ export async function runHelper(auto = false): Promise<void> {
   };
 
   // A dialog listing the family; resolves with the person tapped, or null if cancelled.
-  const pick = (people: Person[], current: string | undefined): Promise<Choice | null> =>
+  const pick = (
+    people: Person[],
+    current: string | undefined,
+  ): Promise<Choice | null> =>
     new Promise((done) => {
       const el = (tag: string, css: string, text = ""): HTMLElement => {
         const e = document.createElement(tag);
@@ -228,7 +327,13 @@ export async function runHelper(auto = false): Promise<void> {
         "width:100%;max-width:360px;max-height:90vh;overflow:auto;padding:20px;border-radius:16px;background:#fff;" +
           "color:#12284a;box-shadow:0 8px 32px rgba(0,0,0,.3)",
       );
-      box.append(el("div", "font-weight:700;font-size:18px;margin-bottom:12px", "searinks: who's going?"));
+      box.append(
+        el(
+          "div",
+          "font-weight:700;font-size:18px;margin-bottom:12px",
+          "searinks: who's going?",
+        ),
+      );
       const remember = document.createElement("input");
       remember.type = "checkbox";
       remember.checked = true;
@@ -242,14 +347,22 @@ export async function runHelper(auto = false): Promise<void> {
           "button",
           "display:block;width:100%;margin:0 0 8px;padding:12px 14px;border-radius:12px;text-align:left;" +
             "font:600 16px system-ui,sans-serif;cursor:pointer;" +
-            (mine ? "background:#1f4fcc;color:#fff;border:0" : "background:#fff;color:#1f4fcc;border:1.5px solid #1f4fcc"),
+            (mine
+              ? "background:#1f4fcc;color:#fff;border:0"
+              : "background:#fff;color:#1f4fcc;border:1.5px solid #1f4fcc"),
           person.name,
         );
         b.onclick = () => finish({ ...person, remember: remember.checked });
         box.append(b);
       }
-      const label = el("label", "display:flex;align-items:center;gap:8px;margin:8px 0 4px;cursor:pointer");
-      label.append(remember, document.createTextNode("Always book for this person"));
+      const label = el(
+        "label",
+        "display:flex;align-items:center;gap:8px;margin:8px 0 4px;cursor:pointer",
+      );
+      label.append(
+        remember,
+        document.createTextNode("Always book for this person"),
+      );
       const cancel = el(
         "button",
         "margin-top:8px;padding:6px 0;border:0;background:none;color:#56677d;font:600 14px system-ui,sans-serif",
@@ -261,7 +374,8 @@ export async function runHelper(auto = false): Promise<void> {
       (document.body ?? document.documentElement).append(overlay);
     });
 
-  let who: Choice | null = saved?.remember && !ask && (auto || pending.length) ? saved : null;
+  let who: Choice | null =
+    saved?.remember && !ask && (auto || pending.length) ? saved : null;
   if (!who) {
     say("loading your family…");
     const family = await loadFamily(accountId);
@@ -272,7 +386,10 @@ export async function runHelper(auto = false): Promise<void> {
       who = await pick(family, saved?.id ?? accountId);
     } else {
       // The family didn't load: fall back to asking for an ID.
-      const id = prompt("searinks: who should these sessions be for? Their DaySmart customer ID:", saved?.id ?? accountId);
+      const id = prompt(
+        "searinks: who should these sessions be for? Their DaySmart customer ID:",
+        saved?.id ?? accountId,
+      );
       who = id ? { id, name: `customer ${id}`, remember: true } : null;
     }
     if (!who) {
@@ -286,47 +403,73 @@ export async function runHelper(auto = false): Promise<void> {
   const report: string[] = [];
   const failures: string[] = [];
 
-  const inCart = new Set(dropIns(cart).map((i) => String(i.attributes.event_id)));
+  const inCart = new Set(
+    dropIns(cart).map((i) => String(i.attributes.event_id)),
+  );
   const toAdd = pending.filter(([, event]) => !inCart.has(event));
   if (toAdd.length) say(`adding ${toAdd.length} session(s) to your cart…`);
   for (const [team, event] of toAdd) {
-    const r = await pageFetch(`${base}Cart/addDropIn/&team_id=${team}&event_id=${event}&quantity=1`, {
-      credentials: "include",
-      cache: "no-store",
-      headers: headers(),
-    });
+    const r = await pageFetch(
+      `${base}Cart/addDropIn/&team_id=${team}&event_id=${event}&quantity=1`,
+      {
+        credentials: "include",
+        cache: "no-store",
+        headers: headers(),
+      },
+    );
     if (!r.ok) failures.push(`add session ${event} (${r.status})`);
   }
-  if (toAdd.length) report.push(`Added ${toAdd.length - failures.length} session(s) to your cart.`);
+  if (toAdd.length)
+    report.push(
+      `Added ${toAdd.length - failures.length} session(s) to your cart.`,
+    );
   sessionStorage.removeItem(pendingKey);
   if (toAdd.length) cart = await getCart();
 
   const unassigned = dropIns(cart).filter((i) => !i.attributes.customer_id);
   say("choosing who's going and applying passes…");
   for (const item of unassigned) {
-    const r = await post(`Cart/updateDropInItem/${item.id}&company=${company}`, {
-      customer_id: who.id,
-      add_ons: [],
-      custom_form_responses: {},
-    });
+    const r = await post(
+      `Cart/updateDropInItem/${item.id}&company=${company}`,
+      {
+        customer_id: who.id,
+        add_ons: [],
+        custom_form_responses: {},
+      },
+    );
     if (!r.ok) failures.push(`assign ${item.attributes.name} (${r.status})`);
   }
-  if (unassigned.length) report.push(`Assigned ${unassigned.length} session(s) to ${who.name}.`);
+  if (unassigned.length)
+    report.push(`Assigned ${unassigned.length} session(s) to ${who.name}.`);
 
   // Which passes apply can depend on who's going, so read the cart again.
   cart = await getCart();
-  type Pass = { id: string; units: number; customer_id: string; pass_type_id: string };
+  type Pass = {
+    id: string;
+    units: number;
+    customer_id: string;
+    pass_type_id: string;
+  };
   const passes = new Map<string, Pass>(
     (cart.included ?? [])
       .filter((i) => i.type === "pass")
-      .map((p) => [p.id, { ...(p.attributes as Omit<Pass, "id">), id: p.id, units: Number(p.attributes.units) }]),
+      .map((p) => [
+        p.id,
+        {
+          ...(p.attributes as Omit<Pass, "id">),
+          id: p.id,
+          units: Number(p.attributes.units),
+        },
+      ]),
   );
   let applied = 0;
   for (const item of dropIns(cart)) {
     const a = item.attributes;
     if (a.has_applied_passes || a.is_applied_pass) continue;
     const need = Number(a.quantity) || 1;
-    const pass = ((item.relationships?.applicablePasses?.data ?? []) as { id: string }[])
+    const pass = (
+      (item.relationships?.applicablePasses?.data ?? []) as { id: string }[]
+    )
       .map((ref) => passes.get(ref.id))
       .find((p) => p && Number(p.units) >= need);
     if (!pass) continue;
@@ -347,7 +490,8 @@ export async function runHelper(auto = false): Promise<void> {
   if (applied) report.push(`Applied a prepaid pass to ${applied} session(s).`);
 
   if (failures.length) report.push(`Problems: ${failures.join(", ")}`);
-  if (failures.length || !auto) alert(report.length ? report.join("\n") : "Nothing to do.");
+  if (failures.length || !auto)
+    alert(report.length ? report.join("\n") : "Nothing to do.");
   say("done, loading your cart…");
   // A fresh load of checkout, so DaySmart's page reads the cart as it is now.
   location.replace(checkout);
@@ -357,7 +501,8 @@ export async function runHelper(auto = false): Promise<void> {
 export const HELPER_HREF = `javascript:${encodeURIComponent(`(${runHelper.toString()})()`)}`;
 
 /** Opens Kraken's checkout and has the helper ask who's going, to change a remembered choice. */
-export const CHOOSE_URL = "https://apps.daysmartrecreation.com/dash/x/kraken/checkout?searinks_ask=1";
+export const CHOOSE_URL =
+  "https://apps.daysmartrecreation.com/dash/x/kraken/checkout?searinks_ask=1";
 
 /** Where the userscript is served, relative to the site root (see vite.config.ts). */
 export const USERSCRIPT_FILE = "kraken-helper.user.js";
@@ -368,7 +513,7 @@ export function userscript(): string {
     "// ==UserScript==",
     "// @name         searinks Kraken helper",
     "// @description  Adds sessions from searinks to your Kraken DaySmart cart, picks who's going and applies passes.",
-    "// @version      4",
+    "// @version      5",
     "// @match        https://apps.daysmartrecreation.com/dash/x/*",
     // Before DaySmart's app starts, so the handed-over sessions are still in the address.
     "// @run-at       document-start",
@@ -378,6 +523,10 @@ export function userscript(): string {
     "// @grant        GM_info",
     // The page's window, to make requests as the page (see runHelper).
     "// @grant        unsafeWindow",
+    // Requests that carry the browser's DaySmart cookies (see runHelper).
+    "// @grant        GM_xmlhttpRequest",
+    "// @connect      apps.daysmartrecreation.com",
+    "// @connect      api.daysmartrecreation.com",
     "// @inject-into  content",
     "// @sandbox      DOM",
     "// ==/UserScript==",
