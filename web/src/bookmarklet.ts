@@ -222,10 +222,25 @@ export async function runHelper(auto = false): Promise<void> {
       (i) => i.type === "cart-item" && i.attributes.event_id,
     );
 
-  // Customer "1" is DaySmart's Generic Customer: nobody is logged in.
+  // Who's logged in: the customer in the login token's `sub`, as DaySmart's app reads it. The cart isn't
+  // enough: an empty cart names customer "1", DaySmart's Generic Customer, even when someone is logged in.
+  const tokenAccount = (): string | undefined => {
+    try {
+      const t = token();
+      if (!t) return undefined;
+      const data = JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) as {
+        sub?: string | number;
+        exp?: number;
+      };
+      if (data.exp && data.exp * 1000 < Date.now()) return undefined;
+      return data.sub ? String(data.sub) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const account = (c: Cart): string | undefined => {
     const id = c.data?.relationships?.customer?.data?.id;
-    return id && id !== "1" ? id : undefined;
+    return id && id !== "1" ? id : tokenAccount();
   };
   let cart = await getCart();
   let accountId = account(cart);
@@ -513,7 +528,7 @@ export function userscript(): string {
     "// ==UserScript==",
     "// @name         searinks Kraken helper",
     "// @description  Adds sessions from searinks to your Kraken DaySmart cart, picks who's going and applies passes.",
-    "// @version      5",
+    "// @version      6",
     "// @match        https://apps.daysmartrecreation.com/dash/x/*",
     // Before DaySmart's app starts, so the handed-over sessions are still in the address.
     "// @run-at       document-start",
