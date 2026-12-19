@@ -18,12 +18,19 @@
 export async function runHelper(auto = false): Promise<void> {
   const base = `${location.origin}/dash/index.php?Action=`;
   // The userscript runs in the extension's sandbox, because DaySmart's Content-Security-Policy blocks
-  // scripts injected into the page. There Firefox offers content.fetch, which sends requests as the page
-  // itself, with its cookies and origin; elsewhere (Chrome, Safari, the bookmarklet) fetch already does.
-  const pageFetch = (input: string, init?: RequestInit): Promise<Response> => {
-    const page = (globalThis as { content?: { fetch?: typeof fetch } }).content;
-    return page?.fetch ? page.fetch(input, init) : fetch(input, init);
-  };
+  // scripts injected into the page. There Firefox has two ways to make a request: content.fetch, as the
+  // page itself (its options must be cloned into the page first), and the sandbox's own fetch. getCart
+  // tries each and keeps the first that DaySmart answers as logged in. Elsewhere there's only fetch.
+  type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+  const fetchers: [string, Fetch][] = [];
+  const page = (globalThis as { content?: { fetch?: typeof fetch } }).content;
+  const clone = (globalThis as { cloneInto?: <T>(o: T, scope: object) => T }).cloneInto;
+  if (page?.fetch) {
+    const viaPage = page.fetch;
+    fetchers.push(["page", (input, init) => viaPage(input, init && clone ? clone(init, page) : init)]);
+  }
+  fetchers.push(["fetch", (input, init) => fetch(input, init)]);
+  let pageFetch: Fetch = fetchers[0][1];
   const company = "kraken";
   const chosenKey = "searinks-participant";
   // Where the first version kept a bare customer ID.
@@ -78,8 +85,35 @@ export async function runHelper(auto = false): Promise<void> {
 
   type Resource = { id: string; type: string; attributes: Record<string, any>; relationships?: Record<string, any> };
   type Cart = { data?: { relationships?: { customer?: { data?: { id: string } } } }; included?: Resource[] };
-  const getCart = async (): Promise<Cart> =>
-    (await pageFetch(`${base}Cart/getCart&company=${company}`, { credentials: "include", cache: "no-store", headers: headers() })).json();
+  let logged = false;
+  const getCart = async (): Promise<Cart> => {
+    let last: Cart = {};
+    const seen: string[] = [];
+    for (const [name, f] of fetchers) {
+      try {
+        const r = await f(`${base}Cart/getCart&company=${company}`, {
+          credentials: "include",
+          cache: "no-store",
+          headers: headers(),
+        });
+        const c = (await r.json()) as Cart;
+        last = c;
+        seen.push(`${name}: ${r.status} customer ${c.data?.relationships?.customer?.data?.id}`);
+        if (account(c)) {
+          pageFetch = f;
+          return c;
+        }
+      } catch (e) {
+        seen.push(`${name}: ${e}`);
+      }
+    }
+    if (!logged) {
+      // Once per page, so a stuck login can be diagnosed from the console.
+      logged = true;
+      console.info("searinks: DaySmart reads as logged out.", { token: Boolean(token()), tried: seen });
+    }
+    return last;
+  };
   const post = (action: string, body: unknown): Promise<Response> =>
     pageFetch(base + action, {
       method: "POST",
@@ -316,7 +350,7 @@ export function userscript(): string {
     "// ==UserScript==",
     "// @name         searinks Kraken helper",
     "// @description  Adds sessions from searinks to your Kraken DaySmart cart, picks who's going and applies passes.",
-    "// @version      2",
+    "// @version      3",
     "// @match        https://apps.daysmartrecreation.com/dash/x/*",
     // Before DaySmart's app starts, so the handed-over sessions are still in the address.
     "// @run-at       document-start",
