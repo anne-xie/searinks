@@ -1,7 +1,7 @@
 import type { JSX } from "preact";
 import { useState } from "preact/hooks";
 
-import { HELPER_HREF, USERSCRIPT_FILE } from "@/bookmarklet";
+import { CHOOSE_URL, HELPER_HREF, USERSCRIPT_FILE } from "@/bookmarklet";
 import { Button } from "@/components/Button";
 import "@/views/PreferencesView.css";
 
@@ -44,8 +44,7 @@ function BookingHelper(): JSX.Element {
         <a class="helper-link" href={import.meta.env.BASE_URL + USERSCRIPT_FILE} target="_blank" rel="noopener">
           the helper script
         </a>{" "}
-        and install it from the extension (on iPhone, tap the extension's icon in the address bar). The first time, it
-        asks whose DaySmart customer ID to use.
+        and install it from the extension (on iPhone, tap the extension's icon in the address bar).
       </p>
       <h3>By hand: bookmark</h3>
       <ol>
@@ -64,10 +63,18 @@ function BookingHelper(): JSX.Element {
           {copied === "failed" && <span class="muted"> Couldn't copy; long-press the link above instead.</span>}
         </li>
         <li>
-          After Check out, log in to DaySmart if it asks, then tap the bookmark. The first time, it asks whose
-          DaySmart customer ID to use.
+          After Check out, log in to DaySmart if it asks, then tap the bookmark.
         </li>
       </ol>
+      <h3>Who's going</h3>
+      <p>
+        The first time, the helper lists the people on your DaySmart account and asks who's going. Tick “Always book
+        for this person” to skip the question next time; to pick someone else later,{" "}
+        <a href={CHOOSE_URL} target="_blank" rel="noopener">
+          choose again on DaySmart
+        </a>
+        .
+      </p>
       <p class="muted">You still check and pay on DaySmart yourself.</p>
     </div>
   );
