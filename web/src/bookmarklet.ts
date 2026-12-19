@@ -18,11 +18,29 @@
 export async function runHelper(auto = false): Promise<void> {
   const base = `${location.origin}/dash/index.php?Action=`;
   // The userscript runs in the extension's sandbox, because DaySmart's Content-Security-Policy blocks
-  // scripts injected into the page. There Firefox has two ways to make a request: content.fetch, as the
-  // page itself (its options must be cloned into the page first), and the sandbox's own fetch. getCart
-  // tries each and keeps the first that DaySmart answers as logged in. Elsewhere there's only fetch.
+  // scripts injected into the page. In Firefox, the sandbox's own requests don't count as the page's, and
+  // DaySmart reads them as logged out, so prefer making them as the page: with the page's XMLHttpRequest
+  // (from unsafeWindow, passing only strings so nothing needs cloning across), or content.fetch. getCart
+  // tries each and keeps the first that DaySmart answers as logged in. The bookmarklet has only fetch.
   type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
   const fetchers: [string, Fetch][] = [];
+  const pageWindow = (globalThis as { unsafeWindow?: { XMLHttpRequest: typeof XMLHttpRequest } }).unsafeWindow;
+  if (pageWindow?.XMLHttpRequest && (pageWindow as unknown) !== globalThis) {
+    const PageXHR = pageWindow.XMLHttpRequest;
+    fetchers.push([
+      "page XHR",
+      (input, init = {}) =>
+        new Promise((done, fail) => {
+          const x = new PageXHR();
+          x.open(String(init.method ?? "GET"), input);
+          x.withCredentials = true;
+          for (const [k, v] of Object.entries((init.headers ?? {}) as Record<string, string>)) x.setRequestHeader(k, v);
+          x.onload = () => done(new Response(String(x.responseText), { status: x.status || 200 }));
+          x.onerror = () => fail(new Error("page XHR failed"));
+          x.send(typeof init.body === "string" ? init.body : null);
+        }),
+    ]);
+  }
   const page = (globalThis as { content?: { fetch?: typeof fetch } }).content;
   const clone = (globalThis as { cloneInto?: <T>(o: T, scope: object) => T }).cloneInto;
   if (page?.fetch) {
@@ -110,7 +128,7 @@ export async function runHelper(auto = false): Promise<void> {
     if (!logged) {
       // Once per page, so a stuck login can be diagnosed from the console.
       logged = true;
-      console.info("searinks: DaySmart reads as logged out.", { token: Boolean(token()), tried: seen });
+      console.info(`searinks: DaySmart reads as logged out. token: ${Boolean(token())}; tried: ${seen.join("; ")}`);
     }
     return last;
   };
@@ -350,7 +368,7 @@ export function userscript(): string {
     "// ==UserScript==",
     "// @name         searinks Kraken helper",
     "// @description  Adds sessions from searinks to your Kraken DaySmart cart, picks who's going and applies passes.",
-    "// @version      3",
+    "// @version      4",
     "// @match        https://apps.daysmartrecreation.com/dash/x/*",
     // Before DaySmart's app starts, so the handed-over sessions are still in the address.
     "// @run-at       document-start",
@@ -358,6 +376,8 @@ export function userscript(): string {
     // page, which DaySmart's Content-Security-Policy blocks. @inject-into (Violentmonkey, Userscripts)
     // and @sandbox (Tampermonkey) ask for the same.
     "// @grant        GM_info",
+    // The page's window, to make requests as the page (see runHelper).
+    "// @grant        unsafeWindow",
     "// @inject-into  content",
     "// @sandbox      DOM",
     "// ==/UserScript==",
