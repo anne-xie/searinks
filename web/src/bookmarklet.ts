@@ -25,7 +25,17 @@ export async function runHelper(auto = false): Promise<void> {
   const param = "searinks_add";
   // Asks who's going even if someone is remembered (see CHOOSE_URL).
   const askParam = "searinks_ask";
-  const xhr = { "X-Requested-With": "XMLHttpRequest" };
+  // DaySmart's app sends its login token, kept in the dashx_user cookie, with every request, cart ones
+  // included; early in a page load the session cookie alone still reads as logged out. Read it each time,
+  // since logging in sets it.
+  const token = (): string | null => {
+    const cookie = document.cookie.split("; ").find((c) => c.startsWith("dashx_user="));
+    return cookie ? decodeURIComponent(cookie.slice("dashx_user=".length)) : null;
+  };
+  const headers = (extra: Record<string, string> = {}): Record<string, string> => {
+    const t = token();
+    return { "X-Requested-With": "XMLHttpRequest", ...(t ? { Authorization: `Bearer ${t}` } : {}), ...extra };
+  };
   const checkout = `/dash/x/${company}/checkout`;
   if (location.hostname !== "apps.daysmartrecreation.com") {
     alert("Open your DaySmart cart first, then tap this bookmark.");
@@ -62,12 +72,12 @@ export async function runHelper(auto = false): Promise<void> {
   type Resource = { id: string; type: string; attributes: Record<string, any>; relationships?: Record<string, any> };
   type Cart = { data?: { relationships?: { customer?: { data?: { id: string } } } }; included?: Resource[] };
   const getCart = async (): Promise<Cart> =>
-    (await fetch(`${base}Cart/getCart&company=${company}`, { credentials: "include", cache: "no-store", headers: xhr })).json();
+    (await fetch(`${base}Cart/getCart&company=${company}`, { credentials: "include", cache: "no-store", headers: headers() })).json();
   const post = (action: string, body: unknown): Promise<Response> =>
     fetch(base + action, {
       method: "POST",
       credentials: "include",
-      headers: { ...xhr, "Content-Type": "application/json" },
+      headers: headers({ "Content-Type": "application/json" }),
       body: JSON.stringify(body),
     });
   const dropIns = (cart: Cart): Resource[] =>
@@ -113,15 +123,15 @@ export async function runHelper(auto = false): Promise<void> {
   // its API, with the login token it keeps in the dashx_user cookie. Empty if that doesn't work.
   const loadFamily = async (account: string): Promise<Person[]> => {
     try {
-      const cookie = document.cookie.split("; ").find((c) => c.startsWith("dashx_user="));
-      if (!cookie) return [];
+      const t = token();
+      if (!t) return [];
       const r = await fetch(
         `https://api.daysmartrecreation.com/v1/customers/${account}?include=spouses,children,parents&company=${company}`,
         {
           cache: "no-store",
           headers: {
             Accept: "application/vnd.api+json",
-            Authorization: `Bearer ${decodeURIComponent(cookie.slice("dashx_user=".length))}`,
+            Authorization: `Bearer ${t}`,
           },
         },
       );
@@ -224,7 +234,7 @@ export async function runHelper(auto = false): Promise<void> {
     const r = await fetch(`${base}Cart/addDropIn/&team_id=${team}&event_id=${event}&quantity=1`, {
       credentials: "include",
       cache: "no-store",
-      headers: xhr,
+      headers: headers(),
     });
     if (!r.ok) failures.push(`add session ${event} (${r.status})`);
   }
