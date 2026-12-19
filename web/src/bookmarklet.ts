@@ -16,7 +16,14 @@
  * handed sessions over, and waits for the visitor to log in rather than asking them to.
  */
 export async function runHelper(auto = false): Promise<void> {
-  const base = "/dash/index.php?Action=";
+  const base = `${location.origin}/dash/index.php?Action=`;
+  // The userscript runs in the extension's sandbox, because DaySmart's Content-Security-Policy blocks
+  // scripts injected into the page. There Firefox offers content.fetch, which sends requests as the page
+  // itself, with its cookies and origin; elsewhere (Chrome, Safari, the bookmarklet) fetch already does.
+  const pageFetch = (input: string, init?: RequestInit): Promise<Response> => {
+    const page = (globalThis as { content?: { fetch?: typeof fetch } }).content;
+    return page?.fetch ? page.fetch(input, init) : fetch(input, init);
+  };
   const company = "kraken";
   const chosenKey = "searinks-participant";
   // Where the first version kept a bare customer ID.
@@ -72,9 +79,9 @@ export async function runHelper(auto = false): Promise<void> {
   type Resource = { id: string; type: string; attributes: Record<string, any>; relationships?: Record<string, any> };
   type Cart = { data?: { relationships?: { customer?: { data?: { id: string } } } }; included?: Resource[] };
   const getCart = async (): Promise<Cart> =>
-    (await fetch(`${base}Cart/getCart&company=${company}`, { credentials: "include", cache: "no-store", headers: headers() })).json();
+    (await pageFetch(`${base}Cart/getCart&company=${company}`, { credentials: "include", cache: "no-store", headers: headers() })).json();
   const post = (action: string, body: unknown): Promise<Response> =>
-    fetch(base + action, {
+    pageFetch(base + action, {
       method: "POST",
       credentials: "include",
       headers: headers({ "Content-Type": "application/json" }),
@@ -125,7 +132,7 @@ export async function runHelper(auto = false): Promise<void> {
     try {
       const t = token();
       if (!t) return [];
-      const r = await fetch(
+      const r = await pageFetch(
         `https://api.daysmartrecreation.com/v1/customers/${account}?include=spouses,children,parents&company=${company}`,
         {
           cache: "no-store",
@@ -231,7 +238,7 @@ export async function runHelper(auto = false): Promise<void> {
   const toAdd = pending.filter(([, event]) => !inCart.has(event));
   if (toAdd.length) say(`adding ${toAdd.length} session(s) to your cart…`);
   for (const [team, event] of toAdd) {
-    const r = await fetch(`${base}Cart/addDropIn/&team_id=${team}&event_id=${event}&quantity=1`, {
+    const r = await pageFetch(`${base}Cart/addDropIn/&team_id=${team}&event_id=${event}&quantity=1`, {
       credentials: "include",
       cache: "no-store",
       headers: headers(),
@@ -309,11 +316,16 @@ export function userscript(): string {
     "// ==UserScript==",
     "// @name         searinks Kraken helper",
     "// @description  Adds sessions from searinks to your Kraken DaySmart cart, picks who's going and applies passes.",
-    "// @version      1",
+    "// @version      2",
     "// @match        https://apps.daysmartrecreation.com/dash/x/*",
     // Before DaySmart's app starts, so the handed-over sessions are still in the address.
     "// @run-at       document-start",
-    "// @grant        none",
+    // Not "none": any grant runs the script in the extension's sandbox rather than injecting it into the
+    // page, which DaySmart's Content-Security-Policy blocks. @inject-into (Violentmonkey, Userscripts)
+    // and @sandbox (Tampermonkey) ask for the same.
+    "// @grant        GM_info",
+    "// @inject-into  content",
+    "// @sandbox      DOM",
     "// ==/UserScript==",
     "",
     `(${runHelper.toString()})(true);`,

@@ -22,6 +22,9 @@ describe("userscript", () => {
     expect(script).toMatch(/^\/\/ ==UserScript==/);
     expect(script).toContain("// @match        https://apps.daysmartrecreation.com/dash/x/*");
     expect(script).toContain("// @run-at       document-start");
+    // AND: it runs in the extension's sandbox, since DaySmart's CSP blocks scripts injected into the page
+    expect(script).not.toContain("@grant        none");
+    expect(script).toContain("// @inject-into  content");
 
     // AND: its code compiles on its own and calls the helper in automatic mode
     const code = script.split("// ==/UserScript==")[1];
